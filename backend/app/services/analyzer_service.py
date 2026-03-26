@@ -1,3 +1,5 @@
+from time import perf_counter
+
 from app.modules.ai.ai_service import generate_ai_analysis
 from app.modules.detection.regex_detector import detect_regex_patterns
 from app.modules.log_analyzer.log_analyzer import analyze_logs
@@ -7,22 +9,33 @@ from app.utils.parser import parse_content
 
 
 def _build_dynamic_summary(findings: list[dict[str, object]], log_issues: list[dict[str, object]]) -> str:
-    finding_count = len(findings)
-    issue_count = len(log_issues)
+    critical_count = sum(1 for item in findings if str(item.get("risk_level", "")).lower() == "critical")
+    suspicious_count = len(log_issues)
 
-    if not findings and not log_issues:
-        return "No sensitive findings or suspicious log issues detected"
+    if critical_count == 0 and suspicious_count == 0:
+        return "✅ No critical issues or suspicious patterns detected."
 
-    issue_types = sorted({str(item.get("type", "")).replace("_", " ") for item in log_issues if item.get("type")})
-    if issue_types:
-        issue_segment = f"{issue_count} log issue(s): {', '.join(issue_types)}"
-    else:
-        issue_segment = f"{issue_count} log issue(s)"
+    pattern_labels: list[str] = []
+    label_map = {
+        "repeated_failures": "brute-force attempts",
+        "stack_trace": "stack trace exposure",
+        "debug_leak": "debug trace leakage",
+    }
+    for issue in log_issues:
+        issue_type = str(issue.get("type", "")).lower()
+        mapped = label_map.get(issue_type)
+        if mapped and mapped not in pattern_labels:
+            pattern_labels.append(mapped)
 
-    return (
-        f"Detected {finding_count} finding(s) and {issue_segment}. "
-        "Review highlighted entries for potential security impact."
-    )
+    pattern_segment = f" ({', '.join(pattern_labels)})" if pattern_labels else ""
+
+    if critical_count > 0:
+        return (
+            f"⚠️ {critical_count} critical issue(s) and {suspicious_count} suspicious pattern(s) "
+            f"detected{pattern_segment}."
+        )
+
+    return f"ℹ️ {suspicious_count} suspicious pattern(s) detected{pattern_segment}."
 
 
 def _normalize_insight_key(text: str) -> str:
@@ -118,13 +131,16 @@ def _options_dict(options: object) -> dict:
 
 
 def analyze_content(request_data: dict) -> dict:
+    start_time = perf_counter()
+
     content = str(request_data.get("content", ""))
     input_type = str(request_data.get("input_type", ""))
     options = request_data.get("options")
 
     parsed_lines = parse_content(content=content, input_type=input_type)
     findings_list = detect_regex_patterns(parsed_lines)
-    risk_result = evaluate_risk(findings_list)
+    log_analysis = analyze_logs(parsed_lines=parsed_lines, findings=findings_list)
+    risk_result = evaluate_risk(findings_list, log_issues=log_analysis["log_issues"])
     options_dict = _options_dict(options)
     policy_result = apply_policy(
         findings=risk_result["classified_findings"],
@@ -133,8 +149,6 @@ def analyze_content(request_data: dict) -> dict:
         options=options_dict,
     )
     policy_findings = policy_result.get("findings", risk_result["classified_findings"])
-
-    log_analysis = analyze_logs(parsed_lines=parsed_lines, findings=policy_findings)
 
     ai_result = generate_ai_analysis(
         content=content,
@@ -159,6 +173,12 @@ def analyze_content(request_data: dict) -> dict:
     rule_insights = [str(item) for item in log_analysis["insights"]]
     combined_insights = _combine_insights(rule_insights=rule_insights, ai_insights=ai_insights, limit=5)
 
+    total_lines_processed = len(parsed_lines)
+    total_findings = len(policy_findings)
+    critical_count = sum(1 for item in policy_findings if str(item.get("risk_level", "")).lower() == "critical")
+    end_time = perf_counter()
+    processing_time_ms = int((end_time - start_time) * 1000)
+
     response = {
         "summary": summary,
         "action": action,
@@ -166,7 +186,15 @@ def analyze_content(request_data: dict) -> dict:
         "findings": policy_findings,
         "risk_score": risk_result["risk_score"],
         "risk_level": risk_result["risk_level"],
+        "total_findings": total_findings,
+        "critical_count": critical_count,
+        "processed_lines": total_lines_processed,
         "insights": combined_insights,
+        "metrics": {
+            "lines": total_lines_processed,
+            "findings": total_findings,
+            "processing_time_ms": processing_time_ms,
+        },
     }
 
     return response

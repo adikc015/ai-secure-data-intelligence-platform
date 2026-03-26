@@ -2,6 +2,16 @@ STACK_TRACE_KEYWORDS = ("exception", "error")
 DEBUG_LEAK_KEYWORDS = ("debug", "stack", "trace")
 SENSITIVE_FINDING_TYPES = {"password", "api_key", "token"}
 REPEATED_FAILURE_THRESHOLD = 3
+LOGIN_FAILURE_PATTERNS = ("login failed", "failed login", "authentication failed")
+
+
+def _append_unique(insights: list[str], message: str) -> None:
+    if message not in insights:
+        insights.append(message)
+
+
+def _is_login_failure_line(lowered_line: str) -> bool:
+    return any(pattern in lowered_line for pattern in LOGIN_FAILURE_PATTERNS)
 
 
 def analyze_logs(parsed_lines: list[dict[str, object]], findings: list[dict[str, object]]) -> dict:
@@ -23,7 +33,7 @@ def analyze_logs(parsed_lines: list[dict[str, object]], findings: list[dict[str,
         if any(keyword in lowered for keyword in DEBUG_LEAK_KEYWORDS):
             debug_leak_lines.append(line_number)
 
-        if "login failed" in lowered:
+        if _is_login_failure_line(lowered):
             failed_login_lines.append(line_number)
 
     for line_number in stack_trace_lines:
@@ -44,26 +54,26 @@ def analyze_logs(parsed_lines: list[dict[str, object]], findings: list[dict[str,
             }
         )
 
-    if len(failed_login_lines) > REPEATED_FAILURE_THRESHOLD:
+    if len(failed_login_lines) >= REPEATED_FAILURE_THRESHOLD:
         log_issues.append(
             {
                 "type": "repeated_failures",
                 "line": failed_login_lines[0],
                 "count": len(failed_login_lines),
-                "message": "Multiple login failed events detected",
+                "message": "Possible brute-force attack detected",
             }
         )
 
     finding_types = {str(finding.get("type", "")).lower() for finding in findings}
 
     if finding_types & SENSITIVE_FINDING_TYPES:
-        insights.append("Sensitive data exposure detected")
+        _append_unique(insights, "Sensitive data exposure detected")
 
     if stack_trace_lines:
-        insights.append("Stack trace detection in logs")
+        _append_unique(insights, "Stack trace detection in logs")
 
-    if len(failed_login_lines) > REPEATED_FAILURE_THRESHOLD:
-        insights.append("Repeated login failures detected")
+    if len(failed_login_lines) >= REPEATED_FAILURE_THRESHOLD:
+        _append_unique(insights, "Possible brute-force attack detected")
 
     return {
         "insights": insights,

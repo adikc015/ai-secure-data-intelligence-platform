@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Navbar from './components/Navbar'
 import LogViewer from './components/LogViewer'
 import ResultPanel from './components/ResultPanel'
@@ -10,13 +10,29 @@ function App() {
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [toast, setToast] = useState('')
   const canAnalyze = inputText.trim().length > 0
   const logViewerContent = result?.processed_content ?? inputText
+
+  useEffect(() => {
+    if (!toast) {
+      return
+    }
+    const timeoutId = window.setTimeout(() => setToast(''), 3500)
+    return () => window.clearTimeout(timeoutId)
+  }, [toast])
 
   const handleClear = () => {
     setInputText('')
     setResult(null)
     setError('')
+    setToast('')
+  }
+
+  const handleSampleSelect = (sampleText) => {
+    setInputText(String(sampleText || ''))
+    setError('')
+    setResult(null)
   }
 
   const handleAnalyze = async () => {
@@ -44,7 +60,22 @@ function App() {
       })
 
       const apiResult = responseData?.result ?? responseData
-      setResult(apiResult)
+      if (!apiResult || typeof apiResult !== 'object') {
+        setResult({
+          summary: 'No analysis data returned by API.',
+          risk_level: 'low',
+          risk_score: 0,
+          findings: [],
+          insights: [],
+          metrics: {
+            lines: 0,
+            findings: 0,
+            processing_time_ms: 0,
+          },
+        })
+      } else {
+        setResult(apiResult)
+      }
     } catch (err) {
       const apiMessage =
         err?.response?.data?.detail ||
@@ -52,6 +83,7 @@ function App() {
         err?.message ||
         'Could not connect to backend API.'
       setError(`Analysis request failed: ${apiMessage}`)
+      setToast('API request failed. Please retry or verify backend status.')
       setResult(null)
     } finally {
       setLoading(false)
@@ -97,6 +129,7 @@ function App() {
                 onInputChange={setInputText}
                 onAnalyze={handleAnalyze}
                 onClear={handleClear}
+                onSampleSelect={handleSampleSelect}
                 loading={loading}
                 canAnalyze={canAnalyze}
               />
@@ -117,6 +150,12 @@ function App() {
           </section>
         </main>
       </div>
+
+      {toast ? (
+        <div className="fixed right-4 top-4 z-50 rounded-xl border border-red-500/40 bg-red-500/20 px-4 py-3 text-sm font-semibold text-red-100 shadow-xl backdrop-blur animate-[fadeIn_180ms_ease-out]">
+          {toast}
+        </div>
+      ) : null}
     </div>
   )
 }

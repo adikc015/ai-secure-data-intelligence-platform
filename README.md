@@ -14,9 +14,14 @@ An end-to-end log security analysis platform with:
   - password
   - token
 - Risk classification and scoring
+- Response metrics:
+  - total lines processed
+  - total findings
+  - processing time (ms)
 - Policy engine with:
   - block_high_risk
   - mask
+- Lightweight analysis history storage (JSON file)
 - AI-generated summary and insights (Gemini API)
 - Modern UI with:
   - drag-and-drop upload
@@ -71,6 +76,9 @@ Health check:
 Analyze endpoint:
 - POST http://localhost:8000/api/v1/analyze
 
+History endpoint:
+- GET http://localhost:8000/api/v1/history
+
 ## Frontend Setup
 
 1. Navigate to frontend:
@@ -111,37 +119,88 @@ npm run build
 }
 ```
 
+## Analyze API Response Format
+
+```json
+{
+  "status": "success",
+  "input_type": "log",
+  "message": "Analysis completed",
+  "result": {
+    "summary": "...",
+    "action": "allowed",
+    "processed_content": "...",
+    "findings": [],
+    "risk_score": 0,
+    "risk_level": "low",
+    "insights": [],
+    "metrics": {
+      "lines": 0,
+      "findings": 0,
+      "processing_time_ms": 0
+    }
+  }
+}
+```
+
 ## Policy Behavior
 
 ### Blocking
 
-If block_high_risk is true and computed risk is high/critical, analysis returns early:
+If block_high_risk is true and computed risk is high/critical:
 
-```json
-{
-  "status": "blocked",
-  "action": "blocked",
-  "message": "High risk content blocked",
-  "risk_level": "critical"
-}
-```
+- result.action is set to blocked
+- summary includes policy enforcement notice
+- analysis output is still returned in the standard response shape
 
 ### Masking
 
-If mask is true (and request is not blocked), sensitive values are masked:
+If mask is true, sensitive values are masked:
 - password=.* -> password=****
 - api_key=.* -> api_key=****
+- token=.* -> token=****
 
 Response includes:
 - action: masked
 - processed_content: masked content
 - findings with masked values where applicable
 
+## History API
+
+Returns last 10 analysis records (newest first).
+
+```json
+{
+  "history": [
+    {
+      "input": "...",
+      "findings": [],
+      "risk_score": 0,
+      "timestamp": "2026-03-26T12:00:00+00:00"
+    }
+  ]
+}
+```
+
 ## Frontend Notes
 
 - UploadBox supports drag-drop and file picker for .log and .txt
 - ResultPanel shows summary, risk analysis, findings, and insights
 - LogViewer displays processed_content when returned by backend; otherwise original input
+
+## Screenshots
+
+### Upload UI
+
+![Upload UI](path/to/upload-ui.png)
+
+### Analysis Result
+
+![Analysis Result](path/to/analysis-result.png)
+
+### Log Viewer
+
+![Log Viewer](path/to/log-viewer.png)
 
 ## Troubleshooting
 
